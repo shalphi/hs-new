@@ -63,6 +63,9 @@ use crate::{
     utils::{self, OptionExt},
 };
 
+#[cfg(feature = "frm")]
+use common_enums;
+
 // ********************************************** TYPES **********************************************
 #[derive(Clone)]
 pub struct PayoutData {
@@ -1611,6 +1614,84 @@ pub async fn create_payout(
     )
     .await?;
 
+    // 2.a. FRM pre-check (optional) before calling connector service
+    #[cfg(feature = "frm")]
+    {
+        if let Some(frm_decision) = perform_payout_frm_pre_check(state, merchant_context, payout_data).await? {
+            let db = &*state.store;
+            match frm_decision {
+                common_enums::FraudCheckStatus::Fraud => {
+                    let status = storage_enums::PayoutStatus::Failed;
+                    let updated_payout_attempt = storage::PayoutAttemptUpdate::StatusUpdate {
+                        connector_payout_id: payout_data.payout_attempt.connector_payout_id.clone(),
+                        status,
+                        error_code: Some("FRM_FRAUD".to_string()),
+                        error_message: Some("Rejected by FRM pre-check".to_string()),
+                        is_eligible: Some(false),
+                        unified_code: None,
+                        unified_message: None,
+                    };
+                    payout_data.payout_attempt = db
+                        .update_payout_attempt(
+                            &payout_data.payout_attempt,
+                            updated_payout_attempt,
+                            &payout_data.payouts,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payout_attempt after FRM pre-check")?;
+                    payout_data.payouts = db
+                        .update_payout(
+                            &payout_data.payouts,
+                            storage::PayoutsUpdate::StatusUpdate { status },
+                            &payout_data.payout_attempt,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payouts after FRM pre-check")?;
+
+                    return Err(report!(errors::ApiErrorResponse::PayoutFailed {
+                        data: Some(serde_json::json!({
+                            "payout_status": status.to_string(),
+                            "error_message": payout_data.payout_attempt.error_message.as_ref(),
+                            "error_code": payout_data.payout_attempt.error_code.as_ref()
+                        })),
+                    }));
+                }
+                common_enums::FraudCheckStatus::ManualReview => {
+                    // Mark ineligible and stop processing without calling connector
+                    let status = payout_data.payout_attempt.status.to_owned();
+                    let updated_payout_attempt = storage::PayoutAttemptUpdate::StatusUpdate {
+                        connector_payout_id: payout_data.payout_attempt.connector_payout_id.clone(),
+                        status,
+                        error_code: Some("FRM_MANUAL_REVIEW".to_string()),
+                        error_message: Some("Held by FRM for manual review".to_string()),
+                        is_eligible: Some(false),
+                        unified_code: None,
+                        unified_message: None,
+                    };
+                    payout_data.payout_attempt = db
+                        .update_payout_attempt(
+                            &payout_data.payout_attempt,
+                            updated_payout_attempt,
+                            &payout_data.payouts,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payout_attempt for FRM manual review")?;
+
+                    return Err(report!(errors::ApiErrorResponse::PreconditionFailed {
+                        message: "Payout held for FRM manual review".to_string(),
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+
     // 3. Fetch connector integration details
     let connector_integration: services::BoxedPayoutConnectorIntegrationInterface<
         api::PoCreate,
@@ -1733,6 +1814,17 @@ pub async fn create_payout(
     };
 
     Ok(())
+}
+
+#[cfg(feature = "frm")]
+async fn perform_payout_frm_pre_check(
+    state: &SessionState,
+    _merchant_context: &domain::MerchantContext,
+    _payout_data: &mut PayoutData,
+) -> RouterResult<Option<common_enums::FraudCheckStatus>> {
+    // Minimal placeholder hook: return Ok(None) to continue flow.
+    // Future: construct FRM request similar to payments FRM checkout/transaction and map decision.
+    Ok(None)
 }
 
 async fn complete_payout_quote_steps_if_required<F>(
