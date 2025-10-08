@@ -183,12 +183,18 @@ where
     use masking::ExposeInterface;
 
     let db = &*state.store;
+    
+    // FRM DEBUG: Start of should_call_frm
+    logger::debug!("FRM DEBUG: should_call_frm started");
+    logger::debug!("FRM DEBUG: merchant_id: {:?}", merchant_context.get_merchant_account().get_id());
+    logger::debug!("FRM DEBUG: payment_id: {:?}", payment_data.get_payment_intent().get_id());
     match merchant_context
         .get_merchant_account()
         .frm_routing_algorithm
         .clone()
     {
         Some(frm_routing_algorithm_value) => {
+            logger::debug!("FRM DEBUG: frm_routing_algorithm found: {:?}", frm_routing_algorithm_value);
             let frm_routing_algorithm_struct: FrmRoutingAlgorithm = frm_routing_algorithm_value
                 .clone()
                 .parse_value("FrmRoutingAlgorithm")
@@ -207,6 +213,7 @@ where
                 .clone();
 
             #[cfg(feature = "v1")]
+            logger::debug!("FRM DEBUG: Searching for connector - profile_id: {:?}, connector_name: {:?}", profile_id, frm_routing_algorithm_struct.data);
             let merchant_connector_account_from_db_option = db
                 .find_merchant_connector_account_by_profile_id_connector_name(
                     &state.into(),
@@ -230,6 +237,9 @@ where
                     )
                 })
                 .ok();
+            
+            logger::debug!("FRM DEBUG: Connector search result: {:?}", merchant_connector_account_from_db_option.is_some());
+            
             let enabled_merchant_connector_account_from_db_option =
                 merchant_connector_account_from_db_option.and_then(|mca| {
                     if mca.disabled.unwrap_or(false) {
@@ -375,7 +385,10 @@ where
                 }
             }
         }
-        _ => Ok((false, None, None, None)),
+        None => {
+            logger::debug!("FRM DEBUG: No frm_routing_algorithm found in merchant_account");
+            Ok((false, None, None, None))
+        }
     }
 }
 
@@ -680,8 +693,14 @@ where
         + Sync
         + Clone,
 {
+    logger::debug!("FRM DEBUG: call_frm_before_connector_call started");
+    logger::debug!("FRM DEBUG: operation type: {:?}", std::any::type_name::<F>());
+    
     let (is_frm_enabled, frm_routing_algorithm, frm_connector_label, frm_configs) =
         should_call_frm(merchant_context, payment_data, state).await?;
+    
+    logger::debug!("FRM DEBUG: should_call_frm result - enabled: {:?}, algorithm: {:?}, label: {:?}, configs: {:?}", 
+                   is_frm_enabled, frm_routing_algorithm, frm_connector_label, frm_configs);
     if let Some((frm_routing_algorithm_val, profile_id)) =
         frm_routing_algorithm.zip(frm_connector_label)
     {
@@ -737,6 +756,7 @@ where
         );
     };
     logger::debug!("frm_configs: {:?} {:?}", frm_configs, is_frm_enabled);
+    logger::debug!("FRM DEBUG: call_frm_before_connector_call completed, returning: {:?}", frm_configs);
     Ok(frm_configs)
 }
 

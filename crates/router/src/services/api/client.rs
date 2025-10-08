@@ -25,8 +25,8 @@ pub trait RequestBuilder: Send + Sync {
         self,
     ) -> CustomResult<
         Box<
-            (dyn core::future::Future<Output = Result<reqwest::Response, reqwest::Error>>
-                 + 'static),
+            dyn core::future::Future<Output = Result<reqwest::Response, reqwest::Error>>
+                 + 'static,
         >,
         ApiClientError,
     >;
@@ -155,8 +155,8 @@ impl RequestBuilder for RouterRequestBuilder {
         self,
     ) -> CustomResult<
         Box<
-            (dyn core::future::Future<Output = Result<reqwest::Response, reqwest::Error>>
-                 + 'static),
+            dyn core::future::Future<Output = Result<reqwest::Response, reqwest::Error>>
+                 + 'static,
         >,
         ApiClientError,
     > {

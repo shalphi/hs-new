@@ -314,11 +314,16 @@ pub async fn payouts_create_core(
     merchant_context: domain::MerchantContext,
     req: payouts::PayoutCreateRequest,
 ) -> RouterResponse<payouts::PayoutCreateResponse> {
+    eprintln!("FRM DEBUG (payout): payouts_create_core function started");
+    
     // Validate create request
+    eprintln!("FRM DEBUG (payout): Step 1 - validating create request");
     let (payout_id, payout_method_data, profile_id, customer, payment_method) =
         validator::validate_create_request(&state, &merchant_context, &req).await?;
+    eprintln!("FRM DEBUG (payout): Step 1 completed successfully");
 
     // Create DB entries
+    eprintln!("FRM DEBUG (payout): Step 2 - creating DB entries");
     let mut payout_data = payout_create_db_entries(
         &state,
         &merchant_context,
@@ -1009,6 +1014,154 @@ pub async fn call_connector_payout(
     connector_data: &api::ConnectorData,
     payout_data: &mut PayoutData,
 ) -> RouterResult<()> {
+    eprintln!("FRM DEBUG (payout): call_connector_payout function started");
+    
+    // ===== FRM PRE-CHECK (BEFORE ANY CONNECTOR CALLS) =====
+    #[cfg(feature = "frm")]
+    {
+        eprintln!("FRM DEBUG (payout): FRM feature is enabled, About to call perform_payout_frm_pre_check");
+        let frm_result = perform_payout_frm_pre_check(state, merchant_context, payout_data).await?;
+        eprintln!("FRM DEBUG (payout): perform_payout_frm_pre_check returned: {:?}", frm_result);
+        
+        if let Some(frm_decision) = frm_result {
+            let db = &*state.store;
+            match frm_decision {
+                common_enums::FraudCheckStatus::Fraud => {
+                    eprintln!("FRM DEBUG (payout): FRM decision is FRAUD, blocking payout");
+                    let status = storage_enums::PayoutStatus::Failed;
+                    let updated_payout_attempt = storage::PayoutAttemptUpdate::StatusUpdate {
+                        connector_payout_id: payout_data.payout_attempt.connector_payout_id.clone(),
+                        status,
+                        error_code: Some("FRM_FRAUD".to_string()),
+                        error_message: Some("Rejected by FRM pre-check".to_string()),
+                        is_eligible: Some(false),
+                        unified_code: None,
+                        unified_message: None,
+                    };
+                    payout_data.payout_attempt = db
+                        .update_payout_attempt(
+                            &payout_data.payout_attempt,
+                            updated_payout_attempt,
+                            &payout_data.payouts,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payout_attempt after FRM pre-check")?;
+                    payout_data.payouts = db
+                        .update_payout(
+                            &payout_data.payouts,
+                            storage::PayoutsUpdate::StatusUpdate { status },
+                            &payout_data.payout_attempt,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payouts after FRM pre-check")?;
+
+                    return Err(report!(errors::ApiErrorResponse::PayoutFailed {
+                        data: Some(serde_json::json!({
+                            "payout_status": status.to_string(),
+                            "error_message": payout_data.payout_attempt.error_message.as_ref(),
+                            "error_code": payout_data.payout_attempt.error_code.as_ref(),
+                        })),
+                    }));
+                }
+                common_enums::FraudCheckStatus::ManualReview => {
+                    eprintln!("FRM DEBUG (payout): FRM decision is MANUAL_REVIEW, setting status to Pending");
+                    let status = storage_enums::PayoutStatus::Pending;
+                    let updated_payout_attempt = storage::PayoutAttemptUpdate::StatusUpdate {
+                        connector_payout_id: payout_data.payout_attempt.connector_payout_id.clone(),
+                        status,
+                        error_code: None,
+                        error_message: Some("Requires manual review by FRM".to_string()),
+                        is_eligible: Some(true),
+                        unified_code: None,
+                        unified_message: None,
+                    };
+                    payout_data.payout_attempt = db
+                        .update_payout_attempt(
+                            &payout_data.payout_attempt,
+                            updated_payout_attempt,
+                            &payout_data.payouts,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payout_attempt after FRM pre-check")?;
+                    payout_data.payouts = db
+                        .update_payout(
+                            &payout_data.payouts,
+                            storage::PayoutsUpdate::StatusUpdate { status },
+                            &payout_data.payout_attempt,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payouts after FRM pre-check")?;
+
+                    return Ok(());
+                }
+                common_enums::FraudCheckStatus::Legit => {
+                    eprintln!("FRM DEBUG (payout): FRM decision is LEGIT, proceeding with payout");
+                    // Continue with normal flow
+                }
+                common_enums::FraudCheckStatus::Pending => {
+                    eprintln!("FRM DEBUG (payout): FRM decision is PENDING, proceeding with payout");
+                    // Continue with normal flow - FRM check is still in progress
+                }
+                common_enums::FraudCheckStatus::TransactionFailure => {
+                    eprintln!("FRM DEBUG (payout): FRM decision is TRANSACTION_FAILURE, blocking payout");
+                    let status = storage_enums::PayoutStatus::Failed;
+                    let updated_payout_attempt = storage::PayoutAttemptUpdate::StatusUpdate {
+                        connector_payout_id: payout_data.payout_attempt.connector_payout_id.clone(),
+                        status,
+                        error_code: Some("FRM_TRANSACTION_FAILURE".to_string()),
+                        error_message: Some("Transaction failure detected by FRM".to_string()),
+                        is_eligible: Some(false),
+                        unified_code: None,
+                        unified_message: None,
+                    };
+                    payout_data.payout_attempt = db
+                        .update_payout_attempt(
+                            &payout_data.payout_attempt,
+                            updated_payout_attempt,
+                            &payout_data.payouts,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payout_attempt after FRM pre-check")?;
+                    payout_data.payouts = db
+                        .update_payout(
+                            &payout_data.payouts,
+                            storage::PayoutsUpdate::StatusUpdate { status },
+                            &payout_data.payout_attempt,
+                            merchant_context.get_merchant_account().storage_scheme,
+                        )
+                        .await
+                        .change_context(errors::ApiErrorResponse::InternalServerError)
+                        .attach_printable("Error updating payouts after FRM pre-check")?;
+
+                    return Err(report!(errors::ApiErrorResponse::PayoutFailed {
+                        data: Some(serde_json::json!({
+                            "payout_status": status.to_string(),
+                            "error_message": payout_data.payout_attempt.error_message.as_ref(),
+                            "error_code": payout_data.payout_attempt.error_code.as_ref(),
+                        })),
+                    }));
+                }
+            }
+        } else {
+            eprintln!("FRM DEBUG (payout): No FRM decision returned, proceeding with payout");
+        }
+    }
+    #[cfg(not(feature = "frm"))]
+    {
+        eprintln!("FRM DEBUG (payout): FRM feature is NOT enabled, skipping FRM pre-check");
+    }
+    // ===== END OF FRM PRE-CHECK =====
+    
     let payout_attempt = &payout_data.payout_attempt.to_owned();
     let payouts = &payout_data.payouts.to_owned();
 
@@ -1085,6 +1238,7 @@ pub async fn call_connector_payout(
     ))
     .await?;
     // Payout creation flow
+    eprintln!("FRM DEBUG (payout): About to call complete_create_payout");
     Box::pin(complete_create_payout(
         state,
         merchant_context,
@@ -1528,6 +1682,10 @@ pub async fn complete_create_payout(
     connector_data: &api::ConnectorData,
     payout_data: &mut PayoutData,
 ) -> RouterResult<()> {
+    eprintln!("FRM DEBUG (payout): complete_create_payout function started");
+    eprintln!("FRM DEBUG (payout): should_terminate={:?}, status={:?}", 
+        payout_data.should_terminate, payout_data.payout_attempt.status);
+    
     if !payout_data.should_terminate
         && matches!(
             payout_data.payout_attempt.status,
@@ -1576,6 +1734,7 @@ pub async fn complete_create_payout(
                 .attach_printable("Error updating payouts in db")?;
         } else {
             // create payout_object in connector as well as router
+            eprintln!("FRM DEBUG (payout): About to call create_payout function");
             Box::pin(create_payout(
                 state,
                 merchant_context,
@@ -1595,7 +1754,10 @@ pub async fn create_payout(
     connector_data: &api::ConnectorData,
     payout_data: &mut PayoutData,
 ) -> RouterResult<()> {
+    eprintln!("FRM DEBUG (payout): create_payout function started");
+    
     // 1. Form Router data
+    eprintln!("FRM DEBUG (payout): Step 1 - constructing router data");
     let mut router_data = core_utils::construct_payout_router_data(
         state,
         connector_data,
@@ -1603,8 +1765,10 @@ pub async fn create_payout(
         payout_data,
     )
     .await?;
+    eprintln!("FRM DEBUG (payout): Step 1 completed successfully");
 
     // 2. Get/Create access token
+    eprintln!("FRM DEBUG (payout): Step 2 - creating access token");
     access_token::create_access_token(
         state,
         connector_data,
@@ -1613,11 +1777,17 @@ pub async fn create_payout(
         payout_data.payouts.payout_type.to_owned(),
     )
     .await?;
+    eprintln!("FRM DEBUG (payout): Step 2 completed successfully");
 
     // 2.a. FRM pre-check (optional) before calling connector service
+    eprintln!("FRM DEBUG (payout): Reached FRM section, checking feature flag");
     #[cfg(feature = "frm")]
     {
-        if let Some(frm_decision) = perform_payout_frm_pre_check(state, merchant_context, payout_data).await? {
+        eprintln!("FRM DEBUG (payout): FRM feature is enabled, About to call perform_payout_frm_pre_check");
+        let frm_result = perform_payout_frm_pre_check(state, merchant_context, payout_data).await?;
+        eprintln!("FRM DEBUG (payout): perform_payout_frm_pre_check returned: {:?}", frm_result);
+        
+        if let Some(frm_decision) = frm_result {
             let db = &*state.store;
             match frm_decision {
                 common_enums::FraudCheckStatus::Fraud => {
@@ -1690,6 +1860,10 @@ pub async fn create_payout(
                 _ => {}
             }
         }
+    }
+    #[cfg(not(feature = "frm"))]
+    {
+        eprintln!("FRM DEBUG (payout): FRM feature is NOT enabled, skipping FRM pre-check");
     }
 
     // 3. Fetch connector integration details
@@ -1817,14 +1991,292 @@ pub async fn create_payout(
 }
 
 #[cfg(feature = "frm")]
-async fn perform_payout_frm_pre_check(
+pub async fn perform_payout_frm_pre_check(
     state: &SessionState,
-    _merchant_context: &domain::MerchantContext,
-    _payout_data: &mut PayoutData,
+    merchant_context: &domain::MerchantContext,
+    payout_data: &mut PayoutData,
 ) -> RouterResult<Option<common_enums::FraudCheckStatus>> {
-    // Minimal placeholder hook: return Ok(None) to continue flow.
-    // Future: construct FRM request similar to payments FRM checkout/transaction and map decision.
-    Ok(None)
+    use masking::{ExposeInterface, Secret};
+    use router_env::logger;
+
+    use crate::types::api::fraud_check as frm_api;
+    use crate::types::fraud_check::{
+        FraudCheckResponseData, FraudCheckTransactionData, FrmTransactionRouterData,
+    };
+    use crate::types::{ConnectorAuthType, ResponseId, RouterData};
+    use crate::{core::payments, services};
+    use crate::types::storage::{self, enums as storage_enums};
+
+    // FRM DEBUG: Start
+    eprintln!("FRM DEBUG (payout): perform_payout_frm_pre_check started");
+    eprintln!(
+        "FRM DEBUG (payout): merchant_id={:?} payout_id={:?} attempt_id={:?}",
+        merchant_context.get_merchant_account().get_id(),
+        payout_data.payouts.payout_id,
+        payout_data.payout_attempt.payout_attempt_id
+    );
+    
+    // FRM DEBUG: Check merchant account FRM config
+    let merchant_account = merchant_context.get_merchant_account();
+    eprintln!("FRM DEBUG (payout): merchant_account.frm_routing_algorithm = {:?}", merchant_account.frm_routing_algorithm);
+
+    // Determine FRM connector from merchant account configuration
+    let frm_routing_algorithm_value = match merchant_context
+        .get_merchant_account()
+        .frm_routing_algorithm
+        .clone()
+    {
+        Some(v) => v,
+        None => {
+            eprintln!("FRM DEBUG (payout): no frm_routing_algorithm on merchant");
+            return Ok(None);
+        }
+    };
+
+    let frm_routing_algorithm: api::routing::FrmRoutingAlgorithm = frm_routing_algorithm_value
+        .parse_value("FrmRoutingAlgorithm")
+        .change_context(errors::ApiErrorResponse::MissingRequiredField {
+            field_name: "frm_routing_algorithm",
+        })
+        .attach_printable("Data field not found in frm_routing_algorithm")?;
+    eprintln!("FRM DEBUG (payout): routing algorithm parsed: {:?}", frm_routing_algorithm);
+
+    // Locate MCA for FRM provider using payout's profile_id
+    let profile_id = payout_data.profile_id.clone();
+    let db = &*state.store;
+    eprintln!(
+        "FRM DEBUG (payout): searching MCA by profile_id={:?} connector={:?}",
+        profile_id,
+        frm_routing_algorithm.data
+    );
+    let merchant_connector_account_from_db_option = db
+        .find_merchant_connector_account_by_profile_id_connector_name(
+            &state.into(),
+            &profile_id,
+            &frm_routing_algorithm.data,
+            merchant_context.get_merchant_key_store(),
+        )
+        .await
+        .map_err(|error| {
+            router_env::logger::error!(
+                "{:?}",
+                error.change_context(
+                    errors::ApiErrorResponse::MerchantConnectorAccountNotFound {
+                        id: merchant_context
+                            .get_merchant_account()
+                            .get_id()
+                            .get_string_repr()
+                            .to_owned(),
+                    }
+                )
+            )
+        })
+        .ok();
+
+    eprintln!(
+        "FRM DEBUG (payout): MCA found: {}",
+        merchant_connector_account_from_db_option.is_some()
+    );
+    let merchant_connector_account = match merchant_connector_account_from_db_option {
+        Some(mca) if !mca.disabled.unwrap_or(false) => mca,
+        _ => {
+            logger::info!("FRM DEBUG (payout): no eligible MCA for FRM");
+            return Ok(None);
+        }
+    };
+
+    // Build minimal RouterData for FRM Transaction using payout details
+    let auth_type: ConnectorAuthType = merchant_connector_account
+        .get_connector_account_details()
+        .change_context(errors::ApiErrorResponse::MerchantConnectorAccountNotFound {
+            id: "ConnectorAuthType".to_string(),
+        })?;
+
+    // Use payout identifiers in place of payment identifiers
+    let merchant_id = merchant_context.get_merchant_account().get_id().clone();
+    let payment_id = payout_data.payouts.payout_id.get_string_repr().to_owned();
+    let attempt_id = payout_data.payout_attempt.payout_attempt_id.clone();
+
+    // Some FRM connectors require payment_method, use a conservative default
+    let pm = api_models::enums::PaymentMethod::Card;
+
+    let transaction_request = FraudCheckTransactionData {
+        amount: payout_data
+            .payouts
+            .amount
+            .get_amount_as_i64(),
+        order_details: None,
+        currency: Some(payout_data.payouts.destination_currency),
+        payment_method: Some(pm),
+        error_code: None,
+        error_message: None,
+        connector_transaction_id: None,
+        connector: payout_data.payout_attempt.connector.clone(),
+    };
+
+    let router_data: RouterData<
+        frm_api::Transaction,
+        FraudCheckTransactionData,
+        FraudCheckResponseData,
+    > = RouterData {
+        flow: std::marker::PhantomData,
+        merchant_id,
+        customer_id: payout_data.customer_details.clone().map(|c| c.customer_id),
+        connector_customer: None,
+        connector: frm_routing_algorithm.data.to_string(),
+        payment_id,
+        attempt_id,
+        tenant_id: state.tenant.tenant_id.clone(),
+        status: storage_enums::AttemptStatus::Pending,
+        payment_method: pm,
+        connector_auth_type: auth_type,
+        description: None,
+        address: hyperswitch_domain_models::payment_address::PaymentAddress::default(),
+        auth_type: storage_enums::AuthenticationType::NoThreeDs,
+        connector_meta_data: None,
+        connector_wallets_details: None,
+        amount_captured: None,
+        access_token: None,
+        session_token: None,
+        reference_id: None,
+        payment_method_token: None,
+        recurring_mandate_payment_data: None,
+        preprocessing_id: None,
+        payment_method_balance: None,
+        connector_api_version: None,
+        request: transaction_request,
+        response: Ok(FraudCheckResponseData::TransactionResponse {
+            resource_id: ResponseId::ConnectorTransactionId("".to_string()),
+            connector_metadata: None,
+            status: storage_enums::FraudCheckStatus::Pending,
+            score: None,
+            reason: None,
+        }),
+        connector_request_reference_id: uuid::Uuid::new_v4().to_string(),
+        #[cfg(feature = "payouts")]
+        payout_method_data: None,
+        #[cfg(feature = "payouts")]
+        quote_id: None,
+        test_mode: None,
+        connector_http_status_code: None,
+        external_latency: None,
+        apple_pay_flow: None,
+        frm_metadata: payout_data
+            .payouts
+            .metadata
+            .clone()
+            .map(|m| Secret::new(m.expose().clone())),
+        dispute_id: None,
+        refund_id: None,
+        connector_response: None,
+        payment_method_status: None,
+        minor_amount_captured: None,
+        minor_amount_capturable: None,
+        integrity_check: Ok(()),
+        additional_merchant_data: None,
+        header_payload: None,
+        connector_mandate_request_reference_id: None,
+        l2_l3_data: None,
+        authentication_id: None,
+        psd2_sca_exemption_type: None,
+        raw_connector_response: None,
+        is_payment_id_from_merchant: None,
+    };
+
+    // Execute FRM connector
+    let connector = frm_api::FraudCheckConnectorData::get_connector_by_name(
+        &frm_routing_algorithm.data,
+    )?;
+    eprintln!(
+        "FRM DEBUG (payout): executing FRM connector: {}",
+        frm_routing_algorithm.data
+    );
+    let connector_integration: services::BoxedFrmConnectorIntegrationInterface<
+        frm_api::Transaction,
+        FraudCheckTransactionData,
+        FraudCheckResponseData,
+    > = connector.connector.get_connector_integration();
+
+    let resp: FrmTransactionRouterData = services::execute_connector_processing_step(
+        state,
+        connector_integration,
+        &router_data,
+        payments::CallConnectorAction::Trigger,
+        None,
+        None,
+    )
+    .await
+    .to_payment_failed_response()?;
+
+    // Map FRM decision to payout decision
+    let decision = match resp.response {
+        Ok(FraudCheckResponseData::TransactionResponse { 
+            status, 
+            resource_id,
+            score,
+            reason,
+            .. 
+        }) => {
+            eprintln!("FRM DEBUG (payout): decision={:?}", status);
+            
+            // Save FRM result to database
+            // Use payout_id in payment_id field since fraud_check table doesn't have payout_id
+            let frm_transaction_id = match resource_id {
+                ResponseId::ConnectorTransactionId(id) => Some(id),
+                ResponseId::EncodedData(id) => Some(id),
+                ResponseId::NoResponseId => None,
+            };
+            
+            let fraud_check_new = storage::fraud_check::FraudCheckNew {
+                frm_id: uuid::Uuid::new_v4().simple().to_string(),
+                payment_id: common_utils::id_type::PaymentId::wrap(
+                    payout_data.payouts.payout_id.get_string_repr().to_owned()
+                ).ok().unwrap_or_else(|| {
+                    // Fallback to a valid PaymentId if conversion fails
+                    common_utils::id_type::PaymentId::wrap(
+                        format!("pay_{}", uuid::Uuid::new_v4().simple())
+                    ).unwrap()
+                }), // Using payout_id here
+                merchant_id: merchant_context.get_merchant_account().get_id().clone(),
+                attempt_id: payout_data.payout_attempt.payout_attempt_id.clone(),
+                created_at: common_utils::date_time::now(),
+                frm_name: frm_routing_algorithm.data.clone(),
+                frm_transaction_id,
+                frm_transaction_type: storage_enums::FraudCheckType::PreFrm,
+                frm_status: status,
+                frm_score: score,
+                frm_reason: reason.map(|r| serde_json::json!(r)),
+                frm_error: None,
+                payment_details: None,
+                metadata: payout_data.payouts.metadata.clone().map(|m| m.expose()),
+                modified_at: common_utils::date_time::now(),
+                last_step: storage_enums::FraudCheckLastStep::Processing,
+                payment_capture_method: None,
+            };
+            
+            match db.insert_fraud_check_response(fraud_check_new).await {
+                Ok(_) => {
+                    eprintln!("FRM DEBUG (payout): fraud_check record saved to DB");
+                }
+                Err(e) => {
+                    logger::error!("FRM DEBUG (payout): failed to save fraud_check to DB: {:?}", e);
+                    // Continue even if DB save fails
+                }
+            }
+            
+            Some(status)
+        }
+        Ok(_) => {
+            eprintln!("FRM DEBUG (payout): non-transaction response, skipping");
+            None
+        }
+        Err(err) => {
+            logger::error!("FRM DEBUG (payout): connector error: {:?}", err);
+            None
+        }
+    };
+    
+    Ok(decision)
 }
 
 async fn complete_payout_quote_steps_if_required<F>(

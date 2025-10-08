@@ -683,6 +683,7 @@ where
         let mut should_continue_capture: bool = true;
         #[cfg(feature = "frm")]
         let frm_configs = if state.conf.frm.enabled {
+            logger::debug!("FRM DEBUG: FRM is enabled, calling call_frm_before_connector_call");
             Box::pin(frm_core::call_frm_before_connector_call(
                 &operation,
                 merchant_context,
@@ -695,6 +696,7 @@ where
             ))
             .await?
         } else {
+            logger::debug!("FRM DEBUG: FRM is disabled in configuration");
             None
         };
         #[cfg(feature = "frm")]

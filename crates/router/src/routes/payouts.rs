@@ -23,6 +23,8 @@ pub async fn payouts_create(
     req: HttpRequest,
     json_payload: web::Json<payout_types::PayoutCreateRequest>,
 ) -> HttpResponse {
+    println!("🌐🌐🌐🌐🌐🌐 === SIMPLE TEST LOG: payouts_create function called ===");
+    println!("🌐🌐🌐🌐🌐🌐 FRM DEBUG (payout): payouts_create API route started");
     let flow = Flow::PayoutsCreate;
 
     Box::pin(api::server_wrap(
@@ -31,6 +33,7 @@ pub async fn payouts_create(
         &req,
         json_payload.into_inner(),
         |state, auth: auth::AuthenticationData, req, _| {
+            println!("🌐🌐🌐🌐🌐🌐🌐🌐FRM DEBUG (payout): About to call payouts_create_core");
             let merchant_context = domain::MerchantContext::NormalMerchant(Box::new(
                 domain::Context(auth.merchant_account, auth.key_store),
             ));
