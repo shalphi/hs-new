@@ -109,6 +109,7 @@ impl
                 .as_ref()
                 .and_then(|customer| customer.phone_country_code.clone()),
             payout_method_id: payout.payout_method_id,
+            frm_message: None, // FRM message is populated in the main response builder
         }
     }
 }

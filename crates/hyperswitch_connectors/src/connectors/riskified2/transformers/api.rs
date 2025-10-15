@@ -215,6 +215,8 @@ impl TryFrom<&Riskified2RouterData<&FrmCheckoutRouterData>> for Riskified2Paymen
 
         Ok(Self {
             order: CheckoutRequest {
+                // frm_metadata: metadata,
+                // NOTE: we are not using the frm_metadata for the request body.
                 id: payment_data.attempt_id.clone(),
                 email: payment_data.request.email.clone(),
                 created_at: common_utils::date_time::now(),

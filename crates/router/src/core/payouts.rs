@@ -841,10 +841,29 @@ pub async fn payouts_list_core(
         }
     }
 
-    let data: Vec<api::PayoutCreateResponse> = pi_pa_tuple_vec
-        .into_iter()
-        .map(ForeignFrom::foreign_from)
-        .collect();
+    let data: Vec<api::PayoutCreateResponse> = join_all(
+        pi_pa_tuple_vec
+            .into_iter()
+            .map(|(payout, payout_attempt, customer, address)| async move {
+                let mut response = api::PayoutCreateResponse::foreign_from((
+                    payout.clone(),
+                    payout_attempt.clone(),
+                    customer,
+                    address,
+                ));
+                response.frm_message = get_frm_message_for_payout(
+                    db,
+                    &payout.payout_id,
+                    &payout_attempt.payout_attempt_id,
+                    merchant_id,
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(api_models::payments::FrmMessage::foreign_from);
+                response
+            })
+    ).await;
 
     Ok(services::ApplicationResponse::Json(
         api::PayoutListResponse {
@@ -880,7 +899,7 @@ pub async fn payouts_filtered_list_core(
         .await
         .to_not_found_response(errors::ApiErrorResponse::PayoutNotFound)?;
     let list = core_utils::filter_objects_based_on_profile_id_list(profile_id_list, list);
-    let data: Vec<api::PayoutCreateResponse> =
+    let converted_list =
         join_all(list.into_iter().map(|(p, pa, customer, address)| async {
             let customer: Option<domain::Customer> = customer
                 .async_and_then(|cust| async {
@@ -930,8 +949,30 @@ pub async fn payouts_filtered_list_core(
         .await
         .into_iter()
         .flatten()
-        .map(ForeignFrom::foreign_from)
-        .collect();
+        .collect::<Vec<_>>();
+
+    let merchant_id = merchant_context.get_merchant_account().get_id();
+    let data: Vec<api::PayoutCreateResponse> = join_all(
+        converted_list.into_iter().map(|(payout, payout_attempt, customer, address)| async move {
+            let mut response = api::PayoutCreateResponse::foreign_from((
+                payout.clone(),
+                payout_attempt.clone(),
+                customer,
+                address,
+            ));
+            response.frm_message = get_frm_message_for_payout(
+                db,
+                &payout.payout_id,
+                &payout_attempt.payout_attempt_id,
+                merchant_id,
+            )
+            .await
+            .ok()
+            .flatten()
+            .map(api_models::payments::FrmMessage::foreign_from);
+            response
+        })
+    ).await;
 
     let active_payout_ids = db
         .filter_active_payout_ids_by_constraints(
@@ -2229,11 +2270,11 @@ pub async fn perform_payout_frm_pre_check(
             
             let fraud_check_new = storage::fraud_check::FraudCheckNew {
                 frm_id: uuid::Uuid::new_v4().simple().to_string(),
-                payment_id: common_utils::id_type::PaymentId::wrap(
+                payment_id: id_type::PaymentId::wrap(
                     payout_data.payouts.payout_id.get_string_repr().to_owned()
                 ).ok().unwrap_or_else(|| {
                     // Fallback to a valid PaymentId if conversion fails
-                    common_utils::id_type::PaymentId::wrap(
+                    id_type::PaymentId::wrap(
                         format!("pay_{}", uuid::Uuid::new_v4().simple())
                     ).unwrap()
                 }), // Using payout_id here
@@ -2277,6 +2318,28 @@ pub async fn perform_payout_frm_pre_check(
     };
     
     Ok(decision)
+}
+
+/// Get FRM message for payout from fraud_check table
+async fn get_frm_message_for_payout(
+    db: &dyn StorageInterface,
+    payout_id: &id_type::PayoutId,
+    attempt_id: &str,
+    merchant_id: &id_type::MerchantId,
+) -> RouterResult<Option<diesel_models::fraud_check::FraudCheck>> {
+    // Try to find fraud_check record by attempt_id
+    // Since fraud_check table uses payment_id field, we need to convert payout_id to PaymentId
+    let payment_id = id_type::PaymentId::wrap(
+        payout_id.get_string_repr().to_owned()
+    ).ok();
+    
+    if let Some(pid) = payment_id {
+        db.find_fraud_check_by_payment_id_if_present(pid, merchant_id.clone())
+            .await
+            .or(Ok(None))
+    } else {
+        Ok(None)
+    }
 }
 
 async fn complete_payout_quote_steps_if_required<F>(
@@ -3114,6 +3177,16 @@ pub async fn response_handler(
             .change_context(errors::ApiErrorResponse::InternalServerError)
             .attach_printable("Failed to parse payout link's URL")?,
         payout_method_id,
+        frm_message: get_frm_message_for_payout(
+            &*state.store,
+            &payouts.payout_id,
+            &payout_attempt.payout_attempt_id,
+            merchant_context.get_merchant_account().get_id(),
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(api_models::payments::FrmMessage::foreign_from),
     };
 
     Ok(response)

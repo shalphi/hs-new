@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use time::PrimitiveDateTime;
 use utoipa::ToSchema;
 
-use crate::{enums as api_enums, payment_methods::RequiredFieldInfo, payments};
+use crate::{enums as api_enums, payment_methods::RequiredFieldInfo, payments, payments::FrmMessage};
 
 #[derive(Debug, Serialize, Clone, ToSchema)]
 pub enum PayoutRequest {
@@ -582,6 +582,10 @@ pub struct PayoutCreateResponse {
 
     /// Identifier for payout method
     pub payout_method_id: Option<String>,
+
+    /// Fraud risk management (FRM) message
+    #[schema(value_type = Option<FrmMessage>)]
+    pub frm_message: Option<FrmMessage>,
 }
 
 /// The payout method information for response
