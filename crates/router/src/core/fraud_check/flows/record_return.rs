@@ -114,6 +114,8 @@ impl ConstructFlowSpecificData<RecordReturn, FraudCheckRecordReturnData, FraudCh
             payout_method_data: None,
             #[cfg(feature = "payouts")]
             quote_id: None,
+            #[cfg(feature = "payouts")]
+            payout: None,
             payment_method_balance: None,
             connector_http_status_code: None,
             external_latency: None,

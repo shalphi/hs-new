@@ -6356,6 +6356,8 @@ pub(crate) fn convert_payment_authorize_router_response<F1, F2, T1, T2>(
         payout_method_data: data.payout_method_data.clone(),
         #[cfg(feature = "payouts")]
         quote_id: data.quote_id.clone(),
+        #[cfg(feature = "payouts")]
+        payout: data.payout.clone(),
         test_mode: data.test_mode,
         payment_method_status: None,
         payment_method_balance: data.payment_method_balance.clone(),

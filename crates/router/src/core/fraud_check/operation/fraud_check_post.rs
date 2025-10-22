@@ -200,6 +200,7 @@ where
             connector: router_data.connector,
             payment_id: router_data.payment_id.clone(),
             attempt_id: router_data.attempt_id,
+            // payout: None,
             request: FrmRequest::Sale(FraudCheckSaleData {
                 amount: router_data.request.amount,
                 order_details: router_data.request.order_details,
@@ -361,6 +362,7 @@ where
             connector: router_data.connector,
             payment_id: router_data.payment_id,
             attempt_id: router_data.attempt_id,
+            // payout: None,
             request: FrmRequest::Sale(FraudCheckSaleData {
                 amount: router_data.request.amount,
                 order_details: router_data.request.order_details,

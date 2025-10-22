@@ -14,6 +14,8 @@ use crate::{
     network_tokenization::NetworkTokenNumber, payment_address::PaymentAddress, payment_method_data,
     payments,
 };
+#[cfg(feature = "payouts")]
+use diesel_models::payouts::Payouts;
 #[cfg(feature = "v2")]
 use crate::{
     payments::{
@@ -72,6 +74,10 @@ pub struct RouterData<Flow, Request, Response> {
     #[cfg(feature = "payouts")]
     /// Contains payout's quote ID
     pub quote_id: Option<String>,
+
+    #[cfg(feature = "payouts")]
+    /// Contains payout data for FRM operations
+    pub payout: Option<Payouts>,
 
     pub test_mode: Option<bool>,
     pub connector_http_status_code: Option<u16>,

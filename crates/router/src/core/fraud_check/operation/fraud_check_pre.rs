@@ -198,6 +198,7 @@ where
             connector: router_data.connector,
             payment_id: router_data.payment_id.clone(),
             attempt_id: router_data.attempt_id,
+            // payout: None,
             request: FrmRequest::Transaction(FraudCheckTransactionData {
                 amount: router_data.request.amount,
                 order_details: router_data.request.order_details,
@@ -207,6 +208,7 @@ where
                 error_message: router_data.request.error_message,
                 connector_transaction_id: router_data.request.connector_transaction_id,
                 connector: router_data.request.connector,
+                aml_data: router_data.request.aml_data,
             }),
             response: FrmResponse::Transaction(router_data.response),
         }))
@@ -234,6 +236,7 @@ where
             connector: router_data.connector,
             payment_id: router_data.payment_id.clone(),
             attempt_id: router_data.attempt_id,
+            // payout: None,
             request: FrmRequest::Checkout(Box::new(FraudCheckCheckoutData {
                 amount: router_data.request.amount,
                 order_details: router_data.request.order_details,

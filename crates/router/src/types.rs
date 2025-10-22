@@ -1283,6 +1283,8 @@ impl<F1, F2, T1, T2> ForeignFrom<(&RouterData<F1, T1, PaymentsResponseData>, T2)
             payout_method_data: data.payout_method_data.clone(),
             #[cfg(feature = "payouts")]
             quote_id: data.quote_id.clone(),
+            #[cfg(feature = "payouts")]
+            payout: data.payout.clone(),
             test_mode: data.test_mode,
             payment_method_status: None,
             payment_method_balance: data.payment_method_balance.clone(),
@@ -1356,6 +1358,7 @@ impl<F1, F2>
                 IRRELEVANT_CONNECTOR_REQUEST_REFERENCE_ID_IN_PAYOUTS_FLOW.to_string(),
             payout_method_data: data.payout_method_data.clone(),
             quote_id: data.quote_id.clone(),
+            payout: data.payout.clone(),
             test_mode: data.test_mode,
             payment_method_balance: None,
             payment_method_status: None,

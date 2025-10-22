@@ -221,6 +221,7 @@ pub async fn construct_payout_router_data<'a, F>(
         connector_request_reference_id: payout_attempt.payout_attempt_id.clone(),
         payout_method_data: payout_data.payout_method_data.to_owned(),
         quote_id: None,
+        payout: None,
         test_mode,
         payment_method_balance: None,
         connector_api_version: None,
@@ -395,6 +396,8 @@ pub async fn construct_refund_router_data<'a, F>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode: None,
         payment_method_balance: None,
         connector_api_version,
@@ -601,6 +604,8 @@ pub async fn construct_refund_router_data<'a, F>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         payment_method_balance: None,
         connector_api_version,
@@ -1044,6 +1049,8 @@ pub async fn construct_accept_dispute_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         payment_method_balance: None,
         connector_api_version: None,
@@ -1148,6 +1155,8 @@ pub async fn construct_submit_evidence_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_api_version: None,
         connector_http_status_code: None,
@@ -1260,6 +1269,8 @@ pub async fn construct_upload_file_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_api_version: None,
         connector_http_status_code: None,
@@ -1333,6 +1344,8 @@ pub async fn construct_dispute_list_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode: None,
         connector_http_status_code: None,
         external_latency: None,
@@ -1438,6 +1451,8 @@ pub async fn construct_dispute_sync_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_api_version: None,
         connector_http_status_code: None,
@@ -1565,6 +1580,8 @@ pub async fn construct_payments_dynamic_tax_calculation_router_data<F: Clone>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_http_status_code: None,
         external_latency: None,
@@ -1672,6 +1689,8 @@ pub async fn construct_defend_dispute_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_api_version: None,
         connector_http_status_code: None,
@@ -1772,6 +1791,8 @@ pub async fn construct_retrieve_file_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_api_version: None,
         connector_http_status_code: None,

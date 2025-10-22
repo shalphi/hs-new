@@ -117,6 +117,8 @@ pub async fn construct_fulfillment_router_data<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_api_version: None,
         connector_http_status_code: None,

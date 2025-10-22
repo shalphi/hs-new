@@ -68,6 +68,8 @@ fn get_default_router_data<F, Req, Resp>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode: None,
         connector_http_status_code: None,
         external_latency: None,

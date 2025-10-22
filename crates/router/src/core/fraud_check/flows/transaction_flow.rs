@@ -109,6 +109,7 @@ impl
                     .get_connector_payment_id()
                     .map(ToString::to_string),
                 connector: self.payment_attempt.connector.clone(),
+                aml_data: None,
             }, // self.order_details
             response: Ok(FraudCheckResponseData::TransactionResponse {
                 resource_id: ResponseId::ConnectorTransactionId("".to_string()),
@@ -130,6 +131,8 @@ impl
             payout_method_data: None,
             #[cfg(feature = "payouts")]
             quote_id: None,
+            #[cfg(feature = "payouts")]
+            payout: None,
             payment_method_balance: None,
             connector_http_status_code: None,
             external_latency: None,

@@ -127,6 +127,8 @@ pub async fn construct_relay_refund_router_data<F>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode: connector_account.get_connector_test_mode(),
         payment_method_balance: None,
         connector_api_version,

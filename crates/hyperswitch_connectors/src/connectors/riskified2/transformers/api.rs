@@ -439,6 +439,7 @@ pub struct TransactionSuccessRequest {
 #[derive(Debug, Deserialize, Serialize, Eq, PartialEq, Clone)]
 pub struct SuccessfulTransactionData {
     id: String,
+    aml_data: Option<String>,
     decision: TransactionDecisionData,
 }
 
@@ -470,9 +471,18 @@ impl TryFrom<&Riskified2RouterData<&FrmTransactionRouterData>> for TransactionSu
         item_data: &Riskified2RouterData<&FrmTransactionRouterData>,
     ) -> Result<Self, Self::Error> {
         let item = item_data.router_data.clone();
+        eprintln!("🫥🫥🫥🫥🫥🫥🫥🫥🫥🫥 item: {:?}", item);
+        // eprintln!("🫥🫥🫥🫥🫥🫥🫥🫥🫥🫥 item_data: {:?}", item_data.router_data.payout);
+        // use diesel_models::{PgPooledConn, StorageResult};
+        // use diesel_models::payouts::Payouts;
+        // use common_utils::id_type::{MerchantId, PayoutId};
+        // let payout = Payouts::find_by_merchant_id_payout_id(conn, item.merchant_id.clone(), item.payment_id.clone()).await;
+        // eprintln!("🫥🫥🫥🫥🫥🫥🫥🫥🫥🫥 payout: {:?}", payout);
+        
         Ok(Self {
             order: SuccessfulTransactionData {
                 id: item.attempt_id.clone(),
+                aml_data: item.request.aml_data.clone(),
                 decision: TransactionDecisionData {
                     external_status: TransactionStatus::Approved,
                     reason: None,
@@ -488,6 +498,21 @@ impl TryFrom<&Riskified2RouterData<&FrmTransactionRouterData>> for TransactionSu
         })
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ################################################
 
 #[derive(Debug, Deserialize, Serialize, Eq, PartialEq, Clone)]
 pub struct Riskified2FulfillmentRequest {

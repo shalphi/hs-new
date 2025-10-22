@@ -50,7 +50,7 @@ use crate::{
         payments::{self, customers, helpers as payment_helpers},
         utils as core_utils,
     },
-    db::StorageInterface,
+    db::{StorageInterface, organization::OrganizationInterface},
     routes::SessionState,
     services,
     types::{
@@ -2137,6 +2137,303 @@ pub async fn perform_payout_frm_pre_check(
     let merchant_id = merchant_context.get_merchant_account().get_id().clone();
     let payment_id = payout_data.payouts.payout_id.get_string_repr().to_owned();
     let attempt_id = payout_data.payout_attempt.payout_attempt_id.clone();
+    // #[allow(unused_variables)]
+    use storage_impl::DataModelExt;
+    let payout = payout_data.payouts.clone();
+    
+
+    let customer_id = payout.customer_id.clone();
+    let address_id = payout.address_id.clone();
+    // let customer_details = customer_id
+    // .async_map(|customer_id| async move {
+    //     db.find_customer_optional_by_customer_id_merchant_id(
+    //         &state.into(),
+    //         &customer_id,
+    //         &merchant_id,
+    //         merchant_context.get_merchant_key_store(),
+    //         merchant_context.get_merchant_account().storage_scheme,
+    //     )
+    //     .await
+    //     .map_err(|err| err.change_context(errors::ApiErrorResponse::InternalServerError))
+    //     .attach_printable_lazy(|| {
+    //         let msg = format!(
+    //             "Failed while fetching optional customer [id - {customer_id:?}] for payout [id - {}]", 
+    //             payout.payout_id.get_string_repr()
+    //         );
+    //         eprintln!("999999999999 customer_details {}", msg);
+    //         msg
+    //     })
+    // })
+    // .await
+    // .transpose()?
+    // .and_then(|c| c);
+    let payout_id_string = payout.payout_id.get_string_repr();
+    let customer_details = payout_data
+    .payouts
+    .customer_id
+    .clone()
+    .async_map(|customer_id| {
+        let merchant_id = merchant_id.clone();
+        async move {
+            db.find_customer_optional_by_customer_id_merchant_id(
+                &state.into(),
+                &customer_id,
+                &merchant_id,
+                merchant_context.get_merchant_key_store(),
+                merchant_context.get_merchant_account().storage_scheme,
+            )
+            .await
+            .map_err(|err| err.change_context(errors::ApiErrorResponse::InternalServerError))
+            .attach_printable_lazy(|| {
+                format!(
+                    "Failed while fetching optional customer [id - {customer_id:?}] for payout [id - {}]", 
+                    payout_id_string // используем клонированную строку
+                )
+            })
+        }
+    })
+    .await
+    .transpose()?
+    .and_then(|c| c);
+
+    use serde_json::json;
+
+    if let Some(customer) = &customer_details {
+        let customer_json = json!({
+            "customer_id": customer.customer_id.get_string_repr(),
+            "merchant_id": customer.merchant_id.get_string_repr(),
+            "name": customer.name.as_ref().map(|n| n.get_inner().peek().to_string()),
+            "email": customer.email.as_ref().map(|e| e.get_inner().peek().to_string()),
+            "phone": customer.phone.as_ref().map(|p| p.get_inner().peek().to_string()),
+            "phone_country_code": customer.phone_country_code,
+            "description": customer.description.as_ref().map(|d| d.get_string_repr().to_string()), // используем get_string_repr()
+            "created_at": customer.created_at.to_string(),
+            "modified_at": customer.modified_at.to_string(),
+            "address_id": customer.address_id,
+            "default_payment_method_id": customer.default_payment_method_id,
+            "updated_by": customer.updated_by,
+            "version": format!("{:?}", customer.version),
+            "tax_registration_id": customer.tax_registration_id
+        });
+        
+        match serde_json::to_string_pretty(&customer_json) {
+            Ok(json_string) => eprintln!("Customer JSON:\n{}", json_string),
+            Err(e) => eprintln!("Failed to serialize customer: {}", e),
+        }
+    }
+
+
+
+    // let address_details = address_id
+    // .clone()
+    // .async_map(|address_id| async move {
+    //     db.find_address_by_address_id(
+    //         &state.into(),
+    //         &address_id,
+    //         merchant_context.get_merchant_key_store(),
+    //     )
+    // });
+    
+    // eprintln!("FRM DEBUG 999999999999 (address_details): address_details={:?}", address_details);
+    
+    use error_stack::ResultExt;
+    use crate::core::errors;
+    use diesel_models::organization::OrganizationBridge;  
+    
+    let db = state.store.as_ref();
+    let merchant_id = merchant_context.get_merchant_account().get_id().clone();
+    let storage_scheme = merchant_context.get_merchant_account().storage_scheme;
+
+    // 1) Merchant из БД (через кей-менеджер)
+    let merchant = db
+        .find_merchant_account_by_merchant_id(
+            &state.into(),
+            &merchant_id,
+            merchant_context.get_merchant_key_store(),
+        )
+        .await
+        .change_context(errors::ApiErrorResponse::InternalServerError)
+        .attach_printable("Failed to fetch merchant")?;
+
+    // 2) Payout из БД
+    let payout = db
+        .find_payout_by_merchant_id_payout_id(
+            &merchant_id,
+            &payout_data.payouts.payout_id,
+            storage_scheme,
+        )
+        .await
+        .change_context(errors::ApiErrorResponse::InternalServerError)
+        .attach_printable("Failed to fetch payout")?;
+
+    // 3) PayoutAttempt из БД
+    let payout_attempt = db
+        .find_payout_attempt_by_merchant_id_payout_attempt_id(
+            &merchant_id,
+            &payout_data.payout_attempt.payout_attempt_id,
+            storage_scheme,
+        )
+        .await
+        .change_context(errors::ApiErrorResponse::InternalServerError)
+        .attach_printable("Failed to fetch payout_attempt")?;
+
+    // 4) Customer (optional) из БД
+    let customer = payout.customer_id.clone()
+        .async_map(|customer_id| {
+            let merchant_id_c = merchant_id.clone();
+            async move {
+                db.find_customer_optional_by_customer_id_merchant_id(
+                    &state.into(),
+                    &customer_id,
+                    &merchant_id_c,
+                    merchant_context.get_merchant_key_store(),
+                    storage_scheme,
+                )
+                .await
+                .change_context(errors::ApiErrorResponse::InternalServerError)
+                .attach_printable("Failed to fetch customer")
+            }
+        })
+        .await
+        .transpose()?   // Result<Option<Customer>, ApiErrorResponse>
+        .flatten();     // Option<Customer>
+
+    // 5) Address (optional) из БД
+    let address = payout.address_id.clone()
+        .async_map(|address_id| async move {
+            db.find_address_by_address_id(
+                &state.into(),
+                &address_id,
+                merchant_context.get_merchant_key_store(),
+            )
+            .await
+            .change_context(errors::ApiErrorResponse::InternalServerError)
+            .attach_printable("Failed to fetch address")
+        })
+        .await
+        .transpose()?;  // Option<Address>
+
+    // 6) Organization из БД
+    let organization = state.accounts_store
+        .find_organization_by_org_id(merchant.get_org_id())
+        .await
+        .change_context(errors::ApiErrorResponse::InternalServerError)
+        .attach_printable("Failed to fetch organization")?;
+
+    // 6) Собираем JSON и выводим
+    let out = json!({
+        "merchant": {
+            "id": merchant.get_id().get_string_repr(),
+            "name": merchant.merchant_name,
+            "organization_id": merchant.get_org_id().get_string_repr(),
+        },
+        "payout": {
+            "payout_id": payout.payout_id.get_string_repr(),
+            "merchant_id": payout.merchant_id.get_string_repr(),
+            "customer_id": payout.customer_id.as_ref().map(|c| c.get_string_repr()),
+            "address_id": payout.address_id,
+            "payout_type": format!("{:?}", payout.payout_type),
+            "payout_method_id": payout.payout_method_id,
+            "amount": payout.amount,
+            "destination_currency": payout.destination_currency,
+            "source_currency": payout.source_currency,
+            "description": payout.description,
+            "recurring": payout.recurring,
+            "auto_fulfill": payout.auto_fulfill,
+            "return_url": payout.return_url,
+            "entity_type": format!("{:?}", payout.entity_type),
+            "metadata": payout.metadata.as_ref().map(|m| m.peek()),
+            "created_at": payout.created_at.to_string(),
+            "last_modified_at": payout.last_modified_at.to_string(),
+            "attempt_count": payout.attempt_count,
+            "profile_id": payout.profile_id.get_string_repr(),
+            "status": format!("{:?}", payout.status),
+            "confirm": payout.confirm,
+            "payout_link_id": payout.payout_link_id,
+            "client_secret": payout.client_secret.clone(),
+            "priority": format!("{:?}", payout.priority),
+        },
+        "payout_attempt": {
+            "payout_attempt_id": payout_attempt.payout_attempt_id,
+            "payout_id": payout_attempt.payout_id.get_string_repr(),
+            "customer_id": payout_attempt.customer_id.as_ref().map(|c| c.get_string_repr()),
+            "merchant_id": payout_attempt.merchant_id.get_string_repr(),
+            "address_id": payout_attempt.address_id,
+            "connector": payout_attempt.connector,
+            "connector_payout_id": payout_attempt.connector_payout_id,
+            "payout_token": payout_attempt.payout_token.clone(),
+            "status": format!("{:?}", payout_attempt.status),
+            "is_eligible": payout_attempt.is_eligible,
+            "error_message": payout_attempt.error_message,
+            "error_code": payout_attempt.error_code,
+            "business_country": payout_attempt.business_country.map(|c| format!("{:?}", c)),
+            "business_label": payout_attempt.business_label,
+            "created_at": payout_attempt.created_at.to_string(),
+            "last_modified_at": payout_attempt.last_modified_at.to_string(),
+            "profile_id": payout_attempt.profile_id.get_string_repr(),
+            "merchant_connector_id": payout_attempt.merchant_connector_id,
+            "routing_info": payout_attempt.routing_info.clone(),
+            "unified_code": payout_attempt.unified_code.as_ref().map(|c| c.0.clone()),
+            "unified_message": payout_attempt.unified_message.as_ref().map(|m| m.0.clone()),
+            "additional_payout_method_data": payout_attempt.additional_payout_method_data.as_ref().map(|d| serde_json::to_value(d).unwrap_or(serde_json::Value::Null)),
+            "merchant_order_reference_id": payout_attempt.merchant_order_reference_id,
+        },
+        "customer": customer.as_ref().map(|c| json!({
+            "customer_id": c.customer_id.get_string_repr(),
+            "merchant_id": c.merchant_id.get_string_repr(),
+            "name": c.name.as_ref().map(|n| n.get_inner().peek().to_string()),
+            "email": c.email.as_ref().map(|e| e.get_inner().peek().to_string()),
+            "phone": c.phone.as_ref().map(|p| p.get_inner().peek().to_string()),
+            "phone_country_code": c.phone_country_code,
+            "description": c.description.as_ref().map(|d| d.get_string_repr().to_string()),
+            "created_at": c.created_at.to_string(),
+            "metadata": c.metadata.as_ref().map(|m| m.peek()),
+            "connector_customer": c.connector_customer.clone(),
+            "modified_at": c.modified_at.to_string(),
+            "address_id": c.address_id,
+            "default_payment_method_id": c.default_payment_method_id,
+            "updated_by": c.updated_by,
+            "version": format!("{:?}", c.version),
+            "tax_registration_id": c.tax_registration_id,
+        })),
+        "address": address.as_ref().map(|a| json!({
+            "address_id": a.address_id,
+            "city": a.city.clone(),
+            "country": a.country.map(|c| format!("{:?}", c)),
+            "line1": a.line1.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "line2": a.line2.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "line3": a.line3.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "state": a.state.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "zip": a.zip.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "first_name": a.first_name.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "last_name": a.last_name.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "phone_number": a.phone_number.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "country_code": a.country_code.clone(),
+            "created_at": a.created_at.to_string(),
+            "modified_at": a.modified_at.to_string(),
+            "customer_id": None::<String>,
+            "merchant_id": a.merchant_id.get_string_repr(),
+            "payment_id": None::<String>,
+            "updated_by": a.updated_by.clone(),
+            "email": a.email.as_ref().map(|v| v.get_inner().peek().to_string()),
+            "origin_zip": a.origin_zip.as_ref().map(|v| v.get_inner().peek().to_string()),
+        })),
+        "organization": {
+            "org_id": organization.get_organization_id().get_string_repr(),
+            "org_name": organization.get_organization_name(),
+            "organization_details": organization.organization_details.as_ref().map(|d| d.peek()),
+            "organization_type": format!("{:?}", organization.organization_type),
+        },
+    });
+    let s = serde_json::to_string_pretty(&out)
+    .map_err(|e| error_stack::report!(e).change_context(errors::ApiErrorResponse::InternalServerError))?;
+    eprintln!("999999999999 {}", s);
+
+    // Сохраняем JSON данные в router_data для FRM обработки
+    // payout_data.frm_metadata = Some(common_utils::pii::SecretSerdeValue::from(out));
+
+
+
 
     // Some FRM connectors require payment_method, use a conservative default
     let pm = api_models::enums::PaymentMethod::Card;
@@ -2153,6 +2450,7 @@ pub async fn perform_payout_frm_pre_check(
         error_message: None,
         connector_transaction_id: None,
         connector: payout_data.payout_attempt.connector.clone(),
+        aml_data: Some(s),
     };
 
     let router_data: RouterData<
@@ -2167,6 +2465,8 @@ pub async fn perform_payout_frm_pre_check(
         connector: frm_routing_algorithm.data.to_string(),
         payment_id,
         attempt_id,
+        // payout,
+        request: transaction_request,
         tenant_id: state.tenant.tenant_id.clone(),
         status: storage_enums::AttemptStatus::Pending,
         payment_method: pm,
@@ -2185,7 +2485,6 @@ pub async fn perform_payout_frm_pre_check(
         preprocessing_id: None,
         payment_method_balance: None,
         connector_api_version: None,
-        request: transaction_request,
         response: Ok(FraudCheckResponseData::TransactionResponse {
             resource_id: ResponseId::ConnectorTransactionId("".to_string()),
             connector_metadata: None,
@@ -2198,6 +2497,8 @@ pub async fn perform_payout_frm_pre_check(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: Some(payout.to_storage_model()),
         test_mode: None,
         connector_http_status_code: None,
         external_latency: None,

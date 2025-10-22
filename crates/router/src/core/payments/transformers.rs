@@ -159,6 +159,8 @@ where
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         payment_method_balance: None,
         connector_api_version: None,
@@ -1645,6 +1647,8 @@ where
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         payment_method_balance: None,
         connector_api_version,
@@ -1841,6 +1845,8 @@ pub async fn construct_payment_router_data_for_update_metadata<'a>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         payment_method_balance: None,
         connector_api_version,

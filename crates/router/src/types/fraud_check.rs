@@ -25,6 +25,7 @@ pub struct FrmRouterData {
     pub attempt_id: String,
     pub request: FrmRequest,
     pub response: FrmResponse,
+    // pub payout: Option<Payouts>,
 }
 #[derive(Debug, Clone)]
 pub enum FrmRequest {

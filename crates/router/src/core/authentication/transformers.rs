@@ -191,6 +191,8 @@ pub fn construct_router_data<F: Clone, Req, Res>(
         payout_method_data: None,
         #[cfg(feature = "payouts")]
         quote_id: None,
+        #[cfg(feature = "payouts")]
+        payout: None,
         test_mode,
         connector_http_status_code: None,
         external_latency: None,
